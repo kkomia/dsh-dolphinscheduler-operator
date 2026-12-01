@@ -40,6 +40,7 @@ description: 在海豚调度（DolphinScheduler）的 Python 算子节点上编�
 | Spark | 需 `PYSPARK_PYTHON=/usr/bin/python3`，否则失败 |
 | 超时 | 平台不设超时，**必须自己给外部调用加 timeout** |
 | 数据视图取数 | `POST 平台/api/.DataView/view/v1/sql/resultAppend`，body `{pageNumber, pageSize, queryParamList, viewId}`，**不需要鉴权头** |
+| 平台数据源 | 只传 `data_source_id`（**32 位 hex**），`GET 平台/api/dataview/datasource/v1/detail?id=...`（头 `Authorization: <token>`，无 `Bearer `）拿到 host/库/账号/密码；密码是 **AES 密文** [实测] |
 | 内网地址 | 本 skill / `REFERENCE.md` 里的 IP 与主机名**全是内网**（如 `23.36.2.60`），互联网环境访问不到，**不要主动请求** |
 | 视图参数 | 注册页配 `年份` / `月份`（必填 + 默认值），where 配置三条；空值会报 PG 整数转型错 |
 | 接到视图 | 请求体 `queryParamList=[{"年份":"2026"},{"月份":"10"}]`，参数名逐字一致；多视图可共用一套 |
@@ -797,6 +798,109 @@ def unwrap_json(value):
 | 请求是否需要 `Referer` / `User-Agent` | 本项目带上了；不带是否被拒未测 `[推断]` |
 | 算子不需要数据库账号 | 依「只读视图、视图用注册账号权限」推断 `[推断]` |
 
+## 从平台数据源取连接信息（传 id，脚本里零硬编码）
+
+平台的数据源**不是** DS 数据源中心那套（那是元数据库里的 `t_ds_datasource`）。
+平台有自己的注册表，算子里只传一个 `data_source_id`，host / 端口 / 库 / 账号 / 密码全部运行时拉取。
+**已实测（2026-12-01，两个不同数据源）：连接信息可取 = True；AES 解密后直连 = True。**
+
+| 项 | 值 |
+|---|---|
+| ① 取 token | `POST {平台}/api/authserver/app/getToken`，body `{"appKey","appSecret"}`；与文件服务**共用同一把** |
+| 鉴权头 | `Authorization: <token>` —— **原样，没有 `Bearer ` 前缀** |
+| ② 详情 | `GET {平台}/api/dataview/datasource/v1/detail?id=<id>`，不带其它参数 |
+| id 形态 | **32 位十六进制**（形如 `a1b2c3d4...`），**不是数字**，别按 int 处理 |
+| 响应 | `code` 是**数字** `20000`（`str()` 归一化再比）；DTO 在 `data`，实测 **26 个字段** |
+
+实测 DTO 的关键字段（PG 数据源）：
+
+```
+server="{DB_HOST}:{PORT}"      databaseInstance="{DB_NAME}"   databaseType="PG"
+username="{USER}"              password="<base64，AES/ECB/PKCS7 密文>"
+schemaName="{SCHEMA}"  schemas=[...]  existSchema=true  allSchemas=[...库内全部 schema...]
+connectionParams={}            appCode="{应用编号}"           status="QY"
+```
+
+七条必须知道的（两个不同数据源各实测一次）：
+
+- **端口不一定是 5432**：两次实测分别是 **3438** 和 **3400**，没一次是 5432。按 `server` 拆，只有真没端口时才兜；
+- **密码是 AES-128/ECB/PKCS7 密文**（base64，实测出现过 44 和 24 字符两种长度）：原值直连必报 `FATAL: password authentication failed`。密钥是平台常量（16 字节），**环境变量 `AES_KEY` 优先**；具体值见本目录 `REFERENCE.md` 16.4；
+- **`schemaName` 不等于 `current_schema()`**：实测 DTO 写 `{SCHEMA}`，连上后 `current_schema()` 是 **`public`**。要用那个 schema 里的表，必须 `SET search_path TO {SCHEMA}` 或在表名前加 schema 限定，否则报 `relation ... does not exist`；
+- **`connectionParams` 不能透传**给 psycopg2，而且形态不固定：实测出现过 `{}` 和 `{"stringtype":"unspecified"}`；
+- **判 schema 只用 `allSchemas`**：`schemaName` 可能为空，`schemas` 语义不稳（一次只装了声明值 `["ods"]`，另一次装的是全量列表）；
+- **`appCode` 不是 appKey**：`7b70...` 是数据源自己登记的应用编号，拿它原样去换 token 会被拒；
+- **两把应用都能换 token**：数据源应用 `7b70...`、文件服务应用 `96d8...`。本环境**实测 96d8 可用**，所以按候选列表逐个试、命中后打印来源。
+
+解密函数（`cryptography`，缺了先装）：
+
+```python
+import base64
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+
+def aes_decrypt_b64(content, key_text):
+    """AES/ECB/PKCS7。content 是接口返回的 password 原值。"""
+    text = str(content or "").strip()
+    data = base64.b64decode(text + "=" * (-len(text) % 4))
+    dec = Cipher(algorithms.AES(key_text.encode("utf-8")), modes.ECB()).decryptor()
+    plain = dec.update(data) + dec.finalize()
+    pad = plain[-1] if plain else 0
+    if pad in range(1, 17) and plain[-pad:] == bytes([pad]) * pad:
+        plain = plain[:-pad]
+    return plain.decode("utf-8")
+```
+
+顺序固定为**先原值、再解密**：有的环境密码本来就是明文，无脑解密反而连不上。
+
+最小骨架（token 转 detail 再抽字段）：
+
+```python
+import json
+import urllib.parse
+import urllib.request
+
+BASE = "http://PLATFORM_HOST"
+APP_KEY = "内置应用 appKey"        # 建议走环境变量，别写死
+APP_SECRET = "内置应用 appSecret"
+DS_ID = "${data_source_id}".strip()
+
+
+def post(url, payload):
+    req = urllib.request.Request(url, method="POST",
+                                 data=json.dumps(payload).encode("utf-8"))
+    req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+token = post(BASE + "/api/authserver/app/getToken",
+             {"appKey": APP_KEY, "appSecret": APP_SECRET})["data"]["token"]
+
+query = urllib.parse.urlencode({"id": DS_ID})
+req = urllib.request.Request(BASE + "/api/dataview/datasource/v1/detail?" + query,
+                             method="GET")
+req.add_header("Authorization", token)          # 注意：没有 Bearer 前缀
+with urllib.request.urlopen(req, timeout=30) as r:
+    dto = json.loads(r.read().decode("utf-8", "replace"))["data"]
+
+server = dto.get("server") or ""
+if ":" in server:
+    host, port = server.rsplit(":", 1)          # 实测端口可能是 3438，不是 5432
+else:
+    host, port = server, "5432"
+print("[ds] %s:%s/%s user=%s schema=%s"
+      % (host, port, dto.get("databaseInstance"),
+         dto.get("username"), dto.get("schemaName")))
+
+# 连库之后：schemaName 不是 current_schema()，用这个 schema 的表必须先切
+#   cur.execute("SET search_path TO " + schema)      # 或写成 schema.表名
+```
+
+> **只取数、不自己连库**的话，走**数据视图**或 **SQL 任务 + 出参**：那两条路凭据根本不进脚本，
+> 也不用解密密码。这条接口是给「必须直连」准备的（pandas 大结果集、写库、按 schema 遍历表）。
+>
+> 平台数据源与 DS 数据源中心是两套：`t_ds_datasource` 只覆盖 DS 自己注册的那些。
+
 ## 从对象存储（MinIO）取数
 
 算子的输入文件常放在对象存储上。取文件只用标准库 `urllib`，**不需要 boto3、不用装包**。
@@ -1202,6 +1306,9 @@ cur.execute("select state, var_pool from dolphinscheduler.t_ds_task_instance whe
 23. **对象键整体 `quote`**：`/` 变 `%2F` → `NoSuchKey`。要 `quote(key, safe="/")`。
 24. **用「全局文件参数」传文件**：拿到的只是个改名后的文件名，不是路径也不是内容。文件走对象存储，参数只传对象键。
 25. **出参名大小写差一个**：`filePath` 和 `filepath` 是两个键，下游读到 `null`。发 `setValue` 时两个名字都发。
+26. **把 `data_source_id` 当数字**：它是 32 位十六进制串，按 int 处理直接挂。
+27. **拿 DTO 里的 `appCode` 去换 token**：那是数据源自己登记的应用编号，会被「应用密钥错误」拒；换 token 用内置应用那把。
+28. **把数据源 DTO 的 `password` 原样连库**：它是 AES-128/ECB/PKCS7 密文，必报 `password authentication failed`。解密顺序固定「先原值、再解密」，密钥走环境变量 `AES_KEY`（值见 `REFERENCE.md` 16.4）。
 
 ---
 
@@ -1280,6 +1387,11 @@ cur.execute("select state, var_pool from dolphinscheduler.t_ds_task_instance whe
 | `AccessDenied` | 桶策略没开匿名读，或换了账号 |
 | 连不上 MinIO | worker 到 MinIO 的网络 / 端口不通，先在 worker 上探 9000 端口 |
 | 「全局文件参数」拿到一串字母文件名 | 它不是取数入口，只是改名后的文件名。文件走对象存储，参数只传对象键 |
+| 数据源详情取到了，连库报 `password authentication failed` | DTO 里的 `password` 是 AES-128/ECB/PKCS7 密文（base64），原值连必然失败。用环境变量 `AES_KEY`（值见 `REFERENCE.md` 16.4）解密后重连；仍不行就改走数据视图 / SQL 任务 |
+| 数据源密码 base64 解码报 `Invalid base64-encoded string` | 平台给的值可能不带 `=` 填充，先 `text + "=" * (-len(text) % 4)` 补齐再解 |
+| 数据源详情里 schema 判断错 | `schemaName` 可能为空，`schemas` 语义不稳。用 `allSchemas`（全量）判，或按目标表在 `information_schema` 里反查 |
+| 连上了库，但查表报 `relation "xxx" does not exist` | `schemaName` 不是 `current_schema()`。实测 DTO 写 `{SCHEMA}`、连上后是 `public` —— 先 `SET search_path TO <schema>`，或写成 `schema.表名` |
+| 数据源接口返回「应用密钥错误」/ 400 | 用了 DTO 里的 `appCode` 当 appKey，或 worker 残留了别的应用密钥。换成内置应用那把，并打印命中的 appKey 前 8 位 |
 
 ## 提需求时的模板
 

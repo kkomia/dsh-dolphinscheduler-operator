@@ -11,7 +11,7 @@
       config:
         id: dolphinscheduler
         name: 海豚算子构建
-        description: 面向海豚调度（DolphinScheduler）Python 算子编写、入参/出参配置与取数（数据视图 / 对象存储）的构建模式，自带 dolphinscheduler-python-operator skill 与 /custom-operator 定制算子命令。
+        description: 面向海豚调度（DolphinScheduler）Python 算子编写、入参/出参配置与取数（数据视图 / 对象存储 / 平台数据源按 id 连库）的构建模式，自带 dolphinscheduler-python-operator skill 与 /custom-operator 定制算子命令。
         order: 20
         plugins:
           - id: persona

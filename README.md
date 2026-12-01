@@ -133,6 +133,7 @@ assets/skills/dolphinscheduler-python-operator/REFERENCE.md
 | `0.2.2-rc.1` | `1.3.0` | preset 对齐 Standard：`tool-subagent` 改用 `modelSelection` / `modelDiscovery`（旧键 `modelSelectionSettings` 被静默忽略）、`tool-fs` 关掉 `apply_patch`、`tool-plugin-manager` 按 `profileContext` 条件启用、删除内核已合并掉的 `tool-subagent-control/list-agents` 行；`package.json` 增加 `dsh.manifestVersion: 1` 与 `engines.dsh`；skill 补「从平台数据视图取数」。 |
 | `0.2.2-rc.1` | `1.4.0` | 内核接口不变，只补 skill 内容：全局参数与 `prepareParamsMap`（按实测更正两处旧说法）、出参名逐字匹配与双名兜底、从对象存储（MinIO）取数与错误体识别；`REFERENCE.example.md` 增至 17 个方面；Qoder 版同步。 |
 | `0.2.2-rc.1` | `1.5.0` | 新增 `/custom-operator` 命令（agent 级，仅本模式可见）：单算子、能确定的固化、参数 0~3 个、不做通用化；skill 补「定制算子」一节与最小示例，交付清单可按定制模式精简；Qoder 版同步。 |
+| `0.2.2-rc.1` | `1.6.0` | skill 新增「从平台数据源取连接信息」：只传 `data_source_id`（32 位 hex）调 `GET /api/dataview/datasource/v1/detail` 拿 host/端口/库/账号/密码，**两个数据源端到端验证通过**（AES-128/ECB/PKCS7 解密后直连成功）；附 26 字段 DTO ×2 对照、端口实测 3438/3400 非 5432、**`schemaName` ≠ `current_schema()`**、`schemas` 语义不稳、`allSchemas` 判 schema、`appCode` 非 appKey 等要点；`REFERENCE.md` 增第十六章；踩坑与排查表各补三条。 |
 
 升级内核后建议的验证顺序：`dsh --profile <临时 profile> --dump-config` 能组合出 preset →
 在 App 的模式列表里出现「海豚算子构建」→ 新建该模式会话能正常加载 skill。

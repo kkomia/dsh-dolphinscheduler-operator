@@ -530,6 +530,115 @@ select to_json(t)::text as sqlresult from 库.表 t
 - 下游要同时认两种形状：多行是 JSON 数组，单行是裸对象
 - 查询结果**最多 10000 行**（查询上限填 0 时的默认值），**静默截断**
 
+## 从平台数据源取连接信息（传 id，脚本里零硬编码）
+
+平台的数据源**不是** DS 数据源中心那套（那是元数据库里的 `t_ds_datasource`）。
+平台有自己的注册表，算子里只传一个 `data_source_id`，host / 端口 / 库 / 账号 / 密码全部运行时拉取。
+**已实测：两个数据源，连接信息可取 = True，AES 解密后直连 = True。**
+
+| 项 | 值 |
+|---|---|
+| ① 取 token | `POST {平台}/api/authserver/app/getToken`，body `{"appKey","appSecret"}`；与文件服务共用同一把 |
+| 鉴权头 | `Authorization: <token>` —— **原样，没有 `Bearer ` 前缀** |
+| ② 详情 | `GET {平台}/api/dataview/datasource/v1/detail?id=<id>`，不带其它参数 |
+| id 形态 | **32 位十六进制**，**不是数字**，别按 int 处理 |
+| 响应 | `code` 是**数字** `20000`（`str()` 归一化再比）；DTO 在 `data`，实测 26 个字段 |
+
+实测 DTO 的关键字段（脱敏；真实值见集群侧环境报告）：
+
+```
+server="{DB_HOST}:{PORT}"      databaseInstance="{DB_NAME}"   databaseType="PG"
+username="{USER}"              password="<base64，AES/ECB/PKCS7 密文>"
+schemaName="{SCHEMA}"  schemas=[...]  existSchema=true  allSchemas=[...库内全部 schema...]
+connectionParams={}            appCode="{应用编号}"           status="QY"
+```
+
+七条必须知道的（两个不同数据源各实测一次）：
+
+- **端口不一定是 5432**：两次实测分别是 3438 和 3400，没一次是 5432。按 `server` 拆，只有真没端口时才兜；
+- **密码是 AES-128/ECB/PKCS7 密文**（base64，实测出现过 44 和 24 字符两种长度）：原值直连必报 `FATAL: password authentication failed`。密钥是平台常量（16 字节），**环境变量 `AES_KEY` 优先**，没有就走 `{AES_KEY}` 占位，别猜；
+- **`schemaName` 不等于 `current_schema()`**：实测 DTO 写 `{SCHEMA}`，连上后 `current_schema()` 是 `public`。要用那个 schema 里的表，必须 `SET search_path TO {SCHEMA}` 或表名前加 schema 限定，否则报 `relation ... does not exist`；
+- **`connectionParams` 不能透传**给 psycopg2，而且形态不固定：实测出现过 `{}` 和 `{"stringtype":"unspecified"}`；
+- **判 schema 只用 `allSchemas`**：`schemaName` 可能为空，`schemas` 语义不稳（一次只装声明值 `["ods"]`，另一次装的是全量列表）；
+- **`appCode` 不是 appKey**：它是数据源自己登记的应用编号，拿它原样去换 token 会被「应用密钥错误」拒；
+- **两把应用都能换 token**：数据源应用与文件服务应用。本环境实测**文件服务那把可用**，所以按候选列表逐个试、命中后打印来源。
+
+解密函数（`cryptography`，缺了先装）：
+
+```python
+import base64
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+
+def aes_decrypt_b64(content, key_text):
+    """AES/ECB/PKCS7。content 是接口返回的 password 原值。"""
+    text = str(content or "").strip()
+    data = base64.b64decode(text + "=" * (-len(text) % 4))
+    dec = Cipher(algorithms.AES(key_text.encode("utf-8")), modes.ECB()).decryptor()
+    plain = dec.update(data) + dec.finalize()
+    pad = plain[-1] if plain else 0
+    if pad in range(1, 17) and plain[-pad:] == bytes([pad]) * pad:
+        plain = plain[:-pad]
+    return plain.decode("utf-8")
+```
+
+- **base64 先补齐**：`text + "=" * (-len(text) % 4)`，接口给的值不一定带 `=`；
+- **解填充要判**：`pad` 落在 1..16 且尾部确实是 pad 字节才裁；
+- **顺序固定「先原值、再解密」**：有的环境密码本来就是明文，无脑解密反而连不上。
+
+最小骨架（token 转 detail 再抽字段）：
+
+```python
+import json
+import urllib.parse
+import urllib.request
+
+BASE = "http://{平台地址}"
+APP_KEY = "{appKey}"
+APP_SECRET = "{appSecret}"
+DS_ID = "${data_source_id}".strip()
+
+
+def post(url, payload):
+    req = urllib.request.Request(url, method="POST",
+                                 data=json.dumps(payload).encode("utf-8"))
+    req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+token = post(BASE + "/api/authserver/app/getToken",
+             {"appKey": APP_KEY, "appSecret": APP_SECRET})["data"]["token"]
+
+query = urllib.parse.urlencode({"id": DS_ID})
+req = urllib.request.Request(BASE + "/api/dataview/datasource/v1/detail?" + query,
+                             method="GET")
+req.add_header("Authorization", token)          # 注意：没有 Bearer 前缀
+with urllib.request.urlopen(req, timeout=30) as r:
+    dto = json.loads(r.read().decode("utf-8", "replace"))["data"]
+
+server = dto.get("server") or ""
+if ":" in server:
+    host, port = server.rsplit(":", 1)          # 实测端口可能是 3438 / 3400
+else:
+    host, port = server, "5432"
+print("[ds] %s:%s/%s user=%s schema=%s"
+      % (host, port, dto.get("databaseInstance"),
+         dto.get("username"), dto.get("schemaName")))
+
+# 连库之后：schemaName 不是 current_schema()，用这个 schema 的表必须先切
+#   cur.execute("SET search_path TO " + schema)      # 或写成 schema.表名
+```
+
+**什么时候该用它**：
+
+| 诉求 | 走法 |
+|---|---|
+| 只读取数、不想碰密码 | 数据视图（`references/data-view.md`）或 SQL 任务 + 出参 |
+| 必须直连：pandas 大结果集、写库、按 schema 遍历表 | 本节的接口 + AES 解密 + `SET search_path` |
+
+别用全局参数传 host/密码 —— 参数值会原样打进任务日志（`prepareParamsMap` 那一段）。
+
 ## 从对象存储（MinIO）取数
 
 算子的输入文件常放在对象存储上。取文件只用标准库 `urllib`，**不需要 boto3、不用装包**。
@@ -935,5 +1044,9 @@ cur.execute("select state, var_pool from dolphinscheduler.t_ds_task_instance whe
 23. **对象键整体 `quote`**：`/` 变 `%2F` → `NoSuchKey`。要 `quote(key, safe="/")`。
 24. **用「全局文件参数」传文件**：拿到的只是个改名后的文件名，不是路径也不是内容。文件走对象存储，参数只传对象键。
 25. **出参名大小写差一个**：`filePath` 和 `filepath` 是两个键，下游读到 `null`。发 `setValue` 时两个名字都发。
+26. **把 `data_source_id` 当数字**：它是 32 位十六进制串，按 int 处理直接挂。
+27. **拿 DTO 里的 `appCode` 去换 token**：那是数据源自己登记的应用编号，会被「应用密钥错误」拒；换 token 用内置应用那把。
+28. **把数据源 DTO 的 `password` 原样连库**：它是 AES-128/ECB/PKCS7 密文，必报 `password authentication failed`。顺序固定「先原值、再解密」，密钥走环境变量 `AES_KEY`。
+29. **按 DTO 的 `schemaName` 直接查表**：它不等于 `current_schema()`（实测 DTO `{SCHEMA}`、连上后是 `public`），必须 `SET search_path` 或表名前加 schema，否则 `relation ... does not exist`。
 
 ---
