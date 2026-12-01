@@ -547,17 +547,17 @@ select to_json(t)::text as sqlresult from 库.表 t
 实测 DTO 的关键字段（脱敏；真实值见集群侧环境报告）：
 
 ```
-server="{DB_HOST}:{PORT}"      databaseInstance="{DB_NAME}"   databaseType="PG"
-username="{USER}"              password="<base64，AES/ECB/PKCS7 密文>"
-schemaName="{SCHEMA}"  schemas=[...]  existSchema=true  allSchemas=[...库内全部 schema...]
-connectionParams={}            appCode="{应用编号}"           status="QY"
+server="23.210.36.251:3438"    databaseInstance="zrzyzg_zrzyzg"   databaseType="PG"
+username="ods"                 password="（44 字符 base64，AES/ECB/PKCS7 密文）"
+schemaName="ods"  schemas=["ods"]  existSchema=true  allSchemas=[...40 个 schema...]
+connectionParams={"stringtype":"unspecified"}   appCode="7b70..."   status="QY"
 ```
 
 七条必须知道的（两个不同数据源各实测一次）：
 
 - **端口不一定是 5432**：两次实测分别是 3438 和 3400，没一次是 5432。按 `server` 拆，只有真没端口时才兜；
-- **密码是 AES-128/ECB/PKCS7 密文**（base64，实测出现过 44 和 24 字符两种长度）：原值直连必报 `FATAL: password authentication failed`。密钥是平台常量（16 字节），**环境变量 `AES_KEY` 优先**，没有就走 `{AES_KEY}` 占位，别猜；
-- **`schemaName` 不等于 `current_schema()`**：实测 DTO 写 `{SCHEMA}`，连上后 `current_schema()` 是 `public`。要用那个 schema 里的表，必须 `SET search_path TO {SCHEMA}` 或表名前加 schema 限定，否则报 `relation ... does not exist`；
+- **密码是 AES-128/ECB/PKCS7 密文**（base64，实测出现过 44 和 24 字符两种长度）：原值直连必报 `FATAL: password authentication failed`。平台常量密钥 `AES454-HTJSQ9-IT`（16 字节），**环境变量 `AES_KEY` 优先**；
+- **`schemaName` 不等于 `current_schema()`**：实测 DTO 写 `sgzj_xxzx`，连上后 `current_schema()` 是 `public`。要用那个 schema 里的表，必须 `SET search_path TO sgzj_xxzx` 或表名前加 schema 限定，否则报 `relation ... does not exist`；
 - **`connectionParams` 不能透传**给 psycopg2，而且形态不固定：实测出现过 `{}` 和 `{"stringtype":"unspecified"}`；
 - **判 schema 只用 `allSchemas`**：`schemaName` 可能为空，`schemas` 语义不稳（一次只装声明值 `["ods"]`，另一次装的是全量列表）；
 - **`appCode` 不是 appKey**：它是数据源自己登记的应用编号，拿它原样去换 token 会被「应用密钥错误」拒；
@@ -1046,7 +1046,7 @@ cur.execute("select state, var_pool from dolphinscheduler.t_ds_task_instance whe
 25. **出参名大小写差一个**：`filePath` 和 `filepath` 是两个键，下游读到 `null`。发 `setValue` 时两个名字都发。
 26. **把 `data_source_id` 当数字**：它是 32 位十六进制串，按 int 处理直接挂。
 27. **拿 DTO 里的 `appCode` 去换 token**：那是数据源自己登记的应用编号，会被「应用密钥错误」拒；换 token 用内置应用那把。
-28. **把数据源 DTO 的 `password` 原样连库**：它是 AES-128/ECB/PKCS7 密文，必报 `password authentication failed`。顺序固定「先原值、再解密」，密钥走环境变量 `AES_KEY`。
-29. **按 DTO 的 `schemaName` 直接查表**：它不等于 `current_schema()`（实测 DTO `{SCHEMA}`、连上后是 `public`），必须 `SET search_path` 或表名前加 schema，否则 `relation ... does not exist`。
+28. **把数据源 DTO 的 `password` 原样连库**：它是 AES-128/ECB/PKCS7 密文，必报 `password authentication failed`。顺序固定「先原值、再解密」，密钥 `AES454-HTJSQ9-IT`（或环境变量 `AES_KEY`）。
+29. **按 DTO 的 `schemaName` 直接查表**：它不等于 `current_schema()`（实测 DTO `sgzj_xxzx`、连上后是 `public`），必须 `SET search_path` 或表名前加 schema，否则 `relation ... does not exist`。
 
 ---

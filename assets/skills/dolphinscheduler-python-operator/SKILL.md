@@ -809,23 +809,23 @@ def unwrap_json(value):
 | ① 取 token | `POST {平台}/api/authserver/app/getToken`，body `{"appKey","appSecret"}`；与文件服务**共用同一把** |
 | 鉴权头 | `Authorization: <token>` —— **原样，没有 `Bearer ` 前缀** |
 | ② 详情 | `GET {平台}/api/dataview/datasource/v1/detail?id=<id>`，不带其它参数 |
-| id 形态 | **32 位十六进制**（形如 `a1b2c3d4...`），**不是数字**，别按 int 处理 |
+| id 形态 | **32 位十六进制**，**不是数字**，别按 int 处理（真实 id 不写进文档，从平台数据源页/接口查） |
 | 响应 | `code` 是**数字** `20000`（`str()` 归一化再比）；DTO 在 `data`，实测 **26 个字段** |
 
 实测 DTO 的关键字段（PG 数据源）：
 
 ```
-server="{DB_HOST}:{PORT}"      databaseInstance="{DB_NAME}"   databaseType="PG"
-username="{USER}"              password="<base64，AES/ECB/PKCS7 密文>"
-schemaName="{SCHEMA}"  schemas=[...]  existSchema=true  allSchemas=[...库内全部 schema...]
-connectionParams={}            appCode="{应用编号}"           status="QY"
+server="23.210.36.251:3438"    databaseInstance="zrzyzg_zrzyzg"   databaseType="PG"
+username="ods"                 password="（44 字符 base64，AES/ECB/PKCS7 密文）"
+schemaName="ods"  schemas=["ods"]  existSchema=true  allSchemas=[...40 个 schema...]
+connectionParams={"stringtype":"unspecified"}   appCode="7b70..."   status="QY"
 ```
 
 七条必须知道的（两个不同数据源各实测一次）：
 
 - **端口不一定是 5432**：两次实测分别是 **3438** 和 **3400**，没一次是 5432。按 `server` 拆，只有真没端口时才兜；
-- **密码是 AES-128/ECB/PKCS7 密文**（base64，实测出现过 44 和 24 字符两种长度）：原值直连必报 `FATAL: password authentication failed`。密钥是平台常量（16 字节），**环境变量 `AES_KEY` 优先**；具体值见本目录 `REFERENCE.md` 16.4；
-- **`schemaName` 不等于 `current_schema()`**：实测 DTO 写 `{SCHEMA}`，连上后 `current_schema()` 是 **`public`**。要用那个 schema 里的表，必须 `SET search_path TO {SCHEMA}` 或在表名前加 schema 限定，否则报 `relation ... does not exist`；
+- **密码是 AES-128/ECB/PKCS7 密文**（base64，实测出现过 44 和 24 字符两种长度）：原值直连必报 `FATAL: password authentication failed`。平台常量密钥 `AES454-HTJSQ9-IT`（16 字节），**环境变量 `AES_KEY` 优先**；
+- **`schemaName` 不等于 `current_schema()`**：实测 DTO 写 `sgzj_xxzx`，连上后 `current_schema()` 是 **`public`**。要用那个 schema 里的表，必须 `SET search_path TO sgzj_xxzx` 或在表名前加 schema 限定，否则报 `relation ... does not exist`；
 - **`connectionParams` 不能透传**给 psycopg2，而且形态不固定：实测出现过 `{}` 和 `{"stringtype":"unspecified"}`；
 - **判 schema 只用 `allSchemas`**：`schemaName` 可能为空，`schemas` 语义不稳（一次只装了声明值 `["ods"]`，另一次装的是全量列表）；
 - **`appCode` 不是 appKey**：`7b70...` 是数据源自己登记的应用编号，拿它原样去换 token 会被拒；
@@ -1308,7 +1308,7 @@ cur.execute("select state, var_pool from dolphinscheduler.t_ds_task_instance whe
 25. **出参名大小写差一个**：`filePath` 和 `filepath` 是两个键，下游读到 `null`。发 `setValue` 时两个名字都发。
 26. **把 `data_source_id` 当数字**：它是 32 位十六进制串，按 int 处理直接挂。
 27. **拿 DTO 里的 `appCode` 去换 token**：那是数据源自己登记的应用编号，会被「应用密钥错误」拒；换 token 用内置应用那把。
-28. **把数据源 DTO 的 `password` 原样连库**：它是 AES-128/ECB/PKCS7 密文，必报 `password authentication failed`。解密顺序固定「先原值、再解密」，密钥走环境变量 `AES_KEY`（值见 `REFERENCE.md` 16.4）。
+28. **把数据源 DTO 的 `password` 原样连库**：它是 AES-128/ECB/PKCS7 密文，必报 `password authentication failed`。解密顺序固定「先原值、再解密」，密钥 `AES454-HTJSQ9-IT`。
 
 ---
 
@@ -1387,10 +1387,10 @@ cur.execute("select state, var_pool from dolphinscheduler.t_ds_task_instance whe
 | `AccessDenied` | 桶策略没开匿名读，或换了账号 |
 | 连不上 MinIO | worker 到 MinIO 的网络 / 端口不通，先在 worker 上探 9000 端口 |
 | 「全局文件参数」拿到一串字母文件名 | 它不是取数入口，只是改名后的文件名。文件走对象存储，参数只传对象键 |
-| 数据源详情取到了，连库报 `password authentication failed` | DTO 里的 `password` 是 AES-128/ECB/PKCS7 密文（base64），原值连必然失败。用环境变量 `AES_KEY`（值见 `REFERENCE.md` 16.4）解密后重连；仍不行就改走数据视图 / SQL 任务 |
+| 数据源详情取到了，连库报 `password authentication failed` | DTO 里的 `password` 是 AES-128/ECB/PKCS7 密文（base64），原值连必然失败。用密钥 `AES454-HTJSQ9-IT`（或环境变量 `AES_KEY`）解密后重连；仍不行就改走数据视图 / SQL 任务 |
 | 数据源密码 base64 解码报 `Invalid base64-encoded string` | 平台给的值可能不带 `=` 填充，先 `text + "=" * (-len(text) % 4)` 补齐再解 |
 | 数据源详情里 schema 判断错 | `schemaName` 可能为空，`schemas` 语义不稳。用 `allSchemas`（全量）判，或按目标表在 `information_schema` 里反查 |
-| 连上了库，但查表报 `relation "xxx" does not exist` | `schemaName` 不是 `current_schema()`。实测 DTO 写 `{SCHEMA}`、连上后是 `public` —— 先 `SET search_path TO <schema>`，或写成 `schema.表名` |
+| 连上了库，但查表报 `relation "xxx" does not exist` | `schemaName` 不是 `current_schema()`。实测 DTO 写 `sgzj_xxzx`、连上后是 `public` —— 先 `SET search_path TO <schema>`，或写成 `schema.表名` |
 | 数据源接口返回「应用密钥错误」/ 400 | 用了 DTO 里的 `appCode` 当 appKey，或 worker 残留了别的应用密钥。换成内置应用那把，并打印命中的 appKey 前 8 位 |
 
 ## 提需求时的模板
