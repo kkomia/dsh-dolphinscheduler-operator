@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "name": "dolphinscheduler-operator",
+  "displayName": "海豚 Python 算子",
+  "version": "1.6.0",
+  "description": "海豚调度（DolphinScheduler 3.2.2）Python 算子编写与【入参/出参】设置，含定制算子交付、平台数据视图 HTTP 取数、MinIO 对象存储取数与按数据源 id 连库。",
+  "author": "kkomia",
+  "icon": "icon.png",
+  "darkIcon": "icon-dark.png",
+  "category": "Code",
+  "exampleQueries": [
+    "写一段海豚 Python 算子脚本，扫 /data 下昨天的 tar.gz，结果用出参传给下游",
+    "这个算子的入参/出参表怎么填？类型下拉选什么？",
+    "出参 print 了但下游取不到值，为什么？",
+    "从平台数据视图取数怎么调？viewId 从哪来？",
+    "只传数据源 id 怎么连库？密码是 AES 密文怎么处理？"
+  ],
+  "apps": [],
+  "mcpServers": [],
+  "skills": [
+    "skills/dolphinscheduler-python-operator/SKILL.md"
+  ]
+}

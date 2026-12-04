@@ -5,7 +5,8 @@
 
 > A DeepSeek Harness bundle that ships a DolphinScheduler Python-operator skill and a matching agent preset.
 
-同一套算子规则另有一份 **Qoder 插件**（同事用 Qoder 时装它），见 [`qoder-plugin/`](qoder-plugin/)。
+同一套算子规则另有跨平台的两份封装：**Qoder 插件**见 [`qoder-plugin/`](qoder-plugin/)，
+**MiniMax Code 插件**见 [`minimax-plugin/`](minimax-plugin/)。
 
 ## 包含什么
 
@@ -90,6 +91,33 @@
   `qoder-plugin/dolphinscheduler-operator/skills/dolphinscheduler-python-operator/references/`
   要一起改，并同步两边版本（`package.json` / `.qoder-plugin/plugin.json`）。
 
+## MiniMax 版
+
+同一套算子规则还做成了**MiniMax Code 本地插件**，放在
+[`minimax-plugin/dolphinscheduler-operator/`](minimax-plugin/dolphinscheduler-operator/)。
+内容与 Qoder 版同源（`SKILL.md` 分流 + `references/` 四件套 + `scripts/render_placeholders.py`），
+只是换成 MiniMax 的 **Local Plugin V1** 打包格式：清单在 `.minimax-plugin/plugin.json`，
+能力项是 `skills`。MiniMax 没有命令面，所以没有 `/custom-operator`——说「定制算子」即触发同一套规则。
+
+- **装到 MiniMax Code**：本地插件就是数据目录下的一个目录，运行时用 `fs.watch` 监听
+  `<数据目录>/plugins`（默认 `~/.minimax/plugins`）并自动重建快照，**拷进去即生效、不用重启**：
+
+  ```powershell
+  $dst = Join-Path $HOME '.minimax\plugins\dolphinscheduler-operator'
+  Copy-Item -Recurse -Force .\minimax-plugin\dolphinscheduler-operator $dst
+  ```
+
+  也可用深链直达插件详情页：`minimax://plugin/details?name=dolphinscheduler-operator`。
+- **打包 / 校验**：`python minimax-plugin/build-zip.py`（产物 `minimax-plugin/dolphinscheduler-operator-<version>.zip`，
+  zip 根层直接是 `.minimax-plugin/plugin.json`）；
+  `python minimax-plugin/validate-plugin.py` 按 V1 规则校验清单、图标字节、Skill frontmatter、
+  路径可移植性与包体积上限。
+- **图标**：默认 / 深色图标取自 MiniMax 内置 `plugin-creator` 的 Code 分类图标池（`code-2.png` 一对）。
+  想换成海豚徽标，把 PNG 覆盖 `icon.png` / `icon-dark.png` 即可（不能直接用 SVG）。
+- **与 DSH / Qoder 的差异**：MiniMax 版把「先看 `references/environment.md`」写成可选（没有就按模板
+  的 17 个方面实测），因为 MiniMax 的 skill 校验要求被引用的 `references/*.md` 必须存在；
+  其余规则逐字一致。
+
 ## 关于 `REFERENCE.md`
 
 本仓库**不包含**任何真实环境报告：那是按具体集群实测出来的产物，通常含内网地址、
@@ -158,6 +186,13 @@ dsh-dolphinscheduler-operator/
     build-zip.py        # 打 zip：python qoder-plugin/build-zip.py
     dolphinscheduler-operator/
       .qoder-plugin/plugin.json
+      skills/dolphinscheduler-python-operator/{SKILL.md,references/,scripts/}
+  minimax-plugin/       # MiniMax Code 版（同一套规则，可选）
+    build-zip.py        # 打 zip：python minimax-plugin/build-zip.py
+    validate-plugin.py  # 按 Local Plugin V1 规则校验
+    dolphinscheduler-operator/
+      .minimax-plugin/plugin.json
+      icon.png / icon-dark.png
       skills/dolphinscheduler-python-operator/{SKILL.md,references/,scripts/}
 ```
 

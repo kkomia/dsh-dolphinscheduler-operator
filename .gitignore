@@ -12,3 +12,6 @@ assets/skills/dolphinscheduler-python-operator/REFERENCE.md
 
 # Qoder 插件打包产物（python qoder-plugin/build-zip.py 生成）
 qoder-plugin/*.zip
+
+# MiniMax Code 插件打包产物（python minimax-plugin/build-zip.py 生成）
+minimax-plugin/*.zip
