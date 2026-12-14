@@ -19,8 +19,9 @@
 
 ## 安装
 
-前置：DeepSeek Harness `0.2.2-rc.1`（desktop profile 上验证）。`package.json` 里声明了
-`engines.dsh: ^0.2.2-rc.1`，内核不匹配时 bundle 会被启动器跳过（不会报错，模式会静默消失）。
+前置：DeepSeek Harness `0.3.0-rc.1`（desktop profile 上验证）。`package.json` 里声明了
+`engines.dsh: ^0.3.0-rc.1`，内核不匹配时 bundle 会被启动器拒绝（`plugin_manager` 的
+`list_bundles` 会报 `incompatible-version`，模式静默消失）。
 
 1. 克隆本仓库：
 
@@ -147,8 +148,9 @@ assets/skills/dolphinscheduler-python-operator/REFERENCE.md
   这里保留裁剪器但把阈值调到 49152 字符（头 43008 / 尾 6100，内核要求
   `headChars + 标记 + tailChars <= thresholdChars`，标记 39 字符 → 49147 通过）。
 - **与 Standard 的刻意差异**：`cordis.patch.yml` 的 preset 逐行对齐
-  `@deepseek-ai/dsh-web-app/presets/standard.patch.yml`，只保留四处差异——persona 文案、
-  `tool-result-pruner` 预算、多一行本包自带的 skill provider、preset 的 id/name/description/order。
+  `@deepseek-ai/dsh-web-app/presets/standard.patch.yml`，只保留五处差异——persona 文案、
+  `tool-fs` 关掉 `apply_patch`、`tool-result-pruner` 预算、多一行本包自带的 skill provider、
+  preset 的 id/name/description/order。
   这样内核升级带来的工具增删只需跟 Standard 同步。
 - **模式专属**：skill 与 persona 只在「海豚算子构建」模式下生效，不影响 Standard 等其它模式。
 - **无第三方运行时依赖**：`lib/index.js` 只用 Node 内置模块，安装时无需构建。
@@ -162,6 +164,7 @@ assets/skills/dolphinscheduler-python-operator/REFERENCE.md
 | `0.2.2-rc.1` | `1.4.0` | 内核接口不变，只补 skill 内容：全局参数与 `prepareParamsMap`（按实测更正两处旧说法）、出参名逐字匹配与双名兜底、从对象存储（MinIO）取数与错误体识别；`REFERENCE.example.md` 增至 17 个方面；Qoder 版同步。 |
 | `0.2.2-rc.1` | `1.5.0` | 新增 `/custom-operator` 命令（agent 级，仅本模式可见）：单算子、能确定的固化、参数 0~3 个、不做通用化；skill 补「定制算子」一节与最小示例，交付清单可按定制模式精简；Qoder 版同步。 |
 | `0.2.2-rc.1` | `1.6.0` | skill 新增「从平台数据源取连接信息」：只传 `data_source_id`（32 位 hex）调 `GET /api/dataview/datasource/v1/detail` 拿 host/端口/库/账号/密码，**两个数据源端到端验证通过**（AES-128/ECB/PKCS7 解密后直连成功）；附 26 字段 DTO ×2 对照、端口实测 3438/3400 非 5432、**`schemaName` ≠ `current_schema()`**、`schemas` 语义不稳、`allSchemas` 判 schema、`appCode` 非 appKey 等要点；`REFERENCE.md` 增第十六章；踩坑与排查表各补三条。 |
+| `0.3.0-rc.1` | `1.7.0` | 升级内核后 bundle 被判 `incompatible-version`（旧 `engines.dsh: ^0.2.2-rc.1` 不接受 0.3.x），整个 preset 消失；把 `engines.dsh` 改为 `^0.3.0-rc.1`。preset 重新对齐标准版：`skill-filesystem` 补 `customSkillDirs`（内置 skill 目录）、`tool-subagent-control` 补 `interrupt: false`、新增 `tool-cordis` 与 `tool-document` 两行。`ctx.skills.register` / `ctx.commands.register` 契约未变，`lib/index.js` 与 skill 正文无需改动。 |
 
 升级内核后建议的验证顺序：`dsh --profile <临时 profile> --dump-config` 能组合出 preset →
 在 App 的模式列表里出现「海豚算子构建」→ 新建该模式会话能正常加载 skill。
