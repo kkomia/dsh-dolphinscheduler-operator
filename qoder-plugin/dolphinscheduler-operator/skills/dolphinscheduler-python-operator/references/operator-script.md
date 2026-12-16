@@ -639,6 +639,158 @@ print("[ds] %s:%s/%s user=%s schema=%s"
 
 别用全局参数传 host/密码 —— 参数值会原样打进任务日志（`prepareParamsMap` 那一段）。
 
+## 从平台原生文件上传取数（fileUpload / 全局启动参数）
+
+前端已经上传的文件，脚本拿到的既不是原文件也不是路径，而是一个**裸文件 token**
+（形如 `a1b2...c9d0.xlsx`、`f1e2...d9c8.zip`）。
+用这个 token 换平台文件服务访问 token，再从平台文件服务下载。
+**已由参考流程端到端实测**：任务正常 SUCCESS，脚本用 token 下载 zip 与 xlsx 均成功 [实测，2026-12-11]。
+
+### 文件是怎么传进脚本的：两种已跑通的形态
+
+| 形态 | 界面/参数侧怎么配 | `prepareParamsMap` 里拿到什么 |
+|---|---|---|
+| **节点入参用文件上传控件** | 入参名如 `zip_file` 或 `layer_excel`，类型 `VARCHAR`，控件选「文件上传 / `fileUpload`」，上传文件。参考节点 `layer_excel` 的 `inputControl=fileUpload` | `layer_excel.value` 是上传后的裸 token；`bucketName`（JSON 字符串）里才有原文件名 `fileName` 与 `fileToken`。参考日志的 xlsx token 形如 `a1b2...xlsx` |
+| **流程启动 / 工作流全局参数带文件 token** | 参考流程 `globalParams` 中 `gdb = <裸 token>.zip`，参数仍为 `VARCHAR`；节点入参再写 `gdb = ${gdb}`（`inputControl=input`）取值，脚本读 `${gdb}`。要让业务入参叫 `zip_file`，就把它填成 `${gdb}` 这类指向全局参数的写法 | `prepareParamsMap.gdb.value` 已被解析成裸 token（不是 `${gdb}` 字面量，也不是路径） |
+
+必须分清的四件事：
+
+- **传的是文件，参数类型仍是 `VARCHAR`**：参考日志的 `globalParams` 是
+  `{"prop":"gdb","direct":"IN","type":"VARCHAR","value":"<裸 token>.zip"}`。
+  不要把这种传参填成海豚自带的 `FILE` 类型。
+- **项目级全局参数 ≠ 工作流启动参数**：本 skill 前面实测，项目级全局参数在
+  `prepareParamsMap` 里本来就有值，节点可不声明同名入参；参考日志是工作流的
+  `globalParams`，节点显式用 `${gdb}` 取值。两者都以最终的 `prepareParamsMap[键].value` 为准。
+  在工作流/节点上声明同名入参时，值**必须填 `${来源名}` 或实际 token，留空会把值盖空**。
+- **`fileUpload` 控件 / 工作流启动参数的文件 token ≠ 之前试过的「全局文件参数」**：
+  后者上传后只给了被改名的文件名，没有可用的下载链路（见 MinIO 一节）。这里两条路线都有
+  参考日志证明 token 能从平台文件服务取回真实文件。
+- **也不是 DS 原生 `FILE` 入参**：`FILE` 走 DS 资源中心，3.2.2 还坏着；
+  `fileUpload` 走的是前端控件 + 平台文件服务。两者别混用。
+
+### 下载链路：一个裸 token 换一把文件服务 token
+
+| 步骤 | 请求 | 必须照抄的细节 |
+|---|---|---|
+| ① 自检入参 | 脚本里的 `${zip_file}` 或 `${gdb}` | 判空、判未替换字面量；正常值应是**裸 token**。骨架为防误传直接拒绝带 `/`、`\`、`:` 的值；要本地调试，先单独兼容真实存在的本地文件，不能把任意路径当 token |
+| ② 取文件服务 token | `POST {平台}/api/authserver/app/getToken`，JSON `{"appKey": "...", "appSecret": "..."}` | `code` 是**数字** `20000`，先 `str(code) == "20000"`；token 在 `data.token`。鉴权接口与数据源详情同一套 |
+| ③ 下载 | `GET {平台}/fbs/Services/Download?filetoken=<裸 token>`；参数名小写 `filetoken`，值用 `urlencode` 编码 | 请求头 `Authorization: <文件服务 token>` —— **原样，没有 `Bearer ` 前缀**；`Accept: */*` |
+
+凭证与响应的坑：
+
+- 用**已验证能换 token 的文件服务应用**（参考算子优先取环境变量应用，失败回退内置文件服务应用）。
+  凭证从你的已跑通算子/管理员处取，环境变量的 key/secret 必须成对；变量名用独立前缀
+  （如 `FILE_SERVICE_APP_KEY` / `FILE_SERVICE_APP_SECRET`）避免和别的 `APP_KEY` 混用。
+  **不要把真实 appSecret 写进公开仓库**；`appCode` 不是 `appKey`。
+- 文件服务 token 过期或被拒时先重取再下载；一个任务内多个文件可复用同一个 token，
+  不要缓存到下次任务。token 只放 `Authorization`，不要拼到 URL。
+- **HTTP 200 不等于下载成功**：无效 token 可能回 200 + JSON 错误体。
+  先看 `Content-Type`，`json` 或 `text/*` 直接读出错误片段并判失败；同时兜底检查真实内容。
+- **响应可能是 `Content-Encoding: gzip`**：`urllib` 不会替你剥这层，要用
+  `gzip.GzipFile(fileobj=resp)` 包一层再写给文件；剥完再验文件魔数，别把 gzip 头当损坏文件。
+- **边下边写、别整包 `read()`**：写 `/data/` 下本次任务唯一路径，设下载超时
+  （参考实现取 token 30 秒、下载 600 秒）和大小上限（参考实现 zip 上限 20 GB）；
+  失败时删掉残缺文件。下完确认非空且内容像预期格式（zip/xlsx 以 `PK` 开头），再交 `zipfile` / 解析器。
+
+### 可复制的标准库骨架（按 zip/xlsx 的 `PK` 魔数收尾）
+
+```python
+import gzip
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE = os.environ.get("PLATFORM_BASE_URL", "http://PLATFORM_HOST").rstrip("/")
+APP_KEY = os.environ.get("FILE_SERVICE_APP_KEY", "")      # 环境变量或直接填已验证的文件服务应用
+APP_SECRET = os.environ.get("FILE_SERVICE_APP_SECRET", "")  # 真实密钥别提交到公开仓库
+FILE_TOKEN = "${zip_file}".strip()
+TOKEN_TIMEOUT = 30
+DOWNLOAD_TIMEOUT = 600
+MAX_BYTES = 20 * 1024 ** 3
+
+
+def die(msg):
+    print("错误: %s" % msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def get_file_token():
+    if not APP_KEY or not APP_SECRET:
+        raise RuntimeError("缺少文件服务应用凭证 FILE_SERVICE_APP_KEY / FILE_SERVICE_APP_SECRET")
+    body = json.dumps({"appKey": APP_KEY, "appSecret": APP_SECRET}).encode("utf-8")
+    req = urllib.request.Request(BASE + "/api/authserver/app/getToken",
+                                 data=body, method="POST")
+    req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=TOKEN_TIMEOUT) as resp:
+        doc = json.loads(resp.read().decode("utf-8", "replace"))
+    if not isinstance(doc, dict) or str(doc.get("code")) != "20000":
+        raise RuntimeError("getToken 失败: %s" % str(doc)[:300])
+    token = (doc.get("data") or {}).get("token")
+    if not token:
+        raise RuntimeError("getToken 响应缺少 data.token")
+    return str(token)
+
+
+def download_native(filetoken, dest):
+    if not filetoken or filetoken.startswith("$" + "{"):
+        raise RuntimeError("入参为空或仍是未替换的占位符")
+    if "/" in filetoken or "\\" in filetoken or ":" in filetoken:
+        raise RuntimeError("入参应是裸文件 token，不是路径或 URL")
+    query = urllib.parse.urlencode({"filetoken": filetoken})
+    req = urllib.request.Request(BASE + "/fbs/Services/Download?" + query, method="GET")
+    req.add_header("Authorization", get_file_token())  # 原样放，不加 Bearer
+    req.add_header("Accept", "*/*")
+    try:
+        with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if "json" in ctype or ctype.startswith("text/"):
+                snippet = resp.read(3000).decode("utf-8", "replace")
+                raise RuntimeError("文件服务返回非文件内容: %s" % snippet[:300])
+            encoding = (resp.headers.get("Content-Encoding") or "").lower()
+            stream = gzip.GzipFile(fileobj=resp) if encoding == "gzip" else resp
+            size = 0
+            head = b""
+            with open(dest, "wb") as out:
+                while True:
+                    chunk = stream.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    if max(0, size + len(chunk) - MAX_BYTES):
+                        raise RuntimeError("下载超过 MAX_BYTES=%d" % MAX_BYTES)
+                    if not head:
+                        head = chunk[:16]
+                    size += len(chunk)
+                    out.write(chunk)
+        if not size or head[:2] != b"PK":
+            raise RuntimeError("不是非空 zip/xlsx: size=%d head=%r" % (size, head))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(3000).decode("utf-8", "replace")
+        _remove(dest)
+        raise RuntimeError("下载 HTTP %s: %s" % (exc.code, detail[:300])) from exc
+    except Exception:
+        _remove(dest)
+        raise
+    print("[input] 已下载 filetoken=%s 到 %s (%d 字节)" % (filetoken, dest, size))
+    return dest
+
+
+def _remove(path):
+    if os.path.isfile(path):
+        os.remove(path)
+
+
+try:
+    download_native(FILE_TOKEN, "/data/work/input.zip")
+except Exception as exc:
+    die("平台原生文件取数失败: %s" % exc)
+```
+
+骨架之后的业务代码再把 `input.zip` 交给 `zipfile`，校验条目路径不含 `..`/绝对路径后解压。
+若上传的是 csv/parquet 等非 zip 文件，替换最后对 `PK` 魔数的检查即可，下载三步不变。
+
 ## 从对象存储（MinIO）取数
 
 算子的输入文件常放在对象存储上。取文件只用标准库 `urllib`，**不需要 boto3、不用装包**。
@@ -716,16 +868,18 @@ def classify_blob(data):
 | 拿到 HTML | 端口用了 9001（控制台） |
 | 连不上 | worker 到 MinIO 的网络 / 端口不通，先在 worker 上探 9000 端口 |
 
-### 别用平台的「全局文件参数」当取数入口
+### 别用平台的「全局文件参数」当通用取数入口
 
 本项目试过、放弃了 [实测]：
 
 - 上传到「全局文件参数」后，拿到的只是**一个被改名后的文件名**（形如
   `e4ae16f48ff95f1d5aec1a82bec.xlsx`），不是路径、也不是内容；
 - 任务日志里 `Download resources successfully:` 与 `Download upstream files: []` 都是空的；
-- 真正能拿到内容的是 **MinIO 对象键**（本项目做法）或平台的 `dsTaskFile` 文件服务（走 HTTP）。
+- 当时这条路没有拿到内容；真正走通的是 **MinIO 对象键**（本项目做法）、平台文件服务的
+  **`fileUpload` 控件 / 工作流启动参数文件 token**（见上一节），以及输出时的 `dsTaskFile` 登记。
 
-结论：**文件走对象存储，参数里只传「对象键」这种纯文本** —— 最透明、最好排错。
+结论：**「全局文件参数」不能想当然当取数入口**。对象存储传对象键；平台已经上传的文件，
+用明确的 `fileUpload` 控件或流程全局参数拿裸 token 再下载，以 `prepareParamsMap` 里的值和对端能否下载为准。
 
 ### 和 DS 资源中心的 MinIO 不是同一个
 
@@ -1042,11 +1196,17 @@ cur.execute("select state, var_pool from dolphinscheduler.t_ds_task_instance whe
 21. **全局参数又在节点上声明了一遍**：本地空值把全局值盖成空串。用全局参数就别在节点声明。
 22. **把 MinIO 控制台端口当 S3 端口**：`:9001` 回来的是 HTML（200 状态码），解析器报「不是 zip」；取数用 `:9000`。
 23. **对象键整体 `quote`**：`/` 变 `%2F` → `NoSuchKey`。要 `quote(key, safe="/")`。
-24. **用「全局文件参数」传文件**：拿到的只是个改名后的文件名，不是路径也不是内容。文件走对象存储，参数只传对象键。
+24. **把「全局文件参数」当通用取数入口**：当时只拿到改名后的文件名，没有下载链路。对象存储传对象键；平台已上传的文件走 `fileUpload` 控件或流程全局参数的裸 token，再调平台文件服务下载（见「从平台原生文件上传取数」）。
 25. **出参名大小写差一个**：`filePath` 和 `filepath` 是两个键，下游读到 `null`。发 `setValue` 时两个名字都发。
 26. **把 `data_source_id` 当数字**：它是 32 位十六进制串，按 int 处理直接挂。
 27. **拿 DTO 里的 `appCode` 去换 token**：那是数据源自己登记的应用编号，会被「应用密钥错误」拒；换 token 用内置应用那把。
 28. **把数据源 DTO 的 `password` 原样连库**：它是 AES-128/ECB/PKCS7 密文，必报 `password authentication failed`。顺序固定「先原值、再解密」，密钥 `AES454-HTJSQ9-IT`（或环境变量 `AES_KEY`）。
 29. **按 DTO 的 `schemaName` 直接查表**：它不等于 `current_schema()`（实测 DTO `sgzj_xxzx`、连上后是 `public`），必须 `SET search_path` 或表名前加 schema，否则 `relation ... does not exist`。
+30. **把 `fileUpload` 参数值当本地路径**：它是裸文件 token，worker 本机没有这个文件；调 `getToken` 和 `/fbs/Services/Download` 取回真实内容。
+31. **下载接口把 token 加 `Bearer ` 或把 `filetoken` 拼错**：`Authorization` 放的是第①步拿到的文件服务 token，原样无 `Bearer `；查询参数必须是小写 `filetoken`。
+32. **把 token 原样当 `appKey` 去换 token**：文件 token 不能换访问 token；要用已核验的文件服务应用 `appKey` / `appSecret`，`appCode` 更不是 `appKey`。
+33. **HTTP 200 就交给 zip 解析器**：失效/无权限的文件 token 可能回 200 + JSON 错误体；先看 `Content-Type`，再看非空与压缩包魔数。
+34. **没剥 `Content-Encoding: gzip`**：`urllib` 不自动解，必须先 `gzip.GzipFile` 再验 `PK`，否则正常响应也会被误判「不是 zip」。
+35. **把平台 `fileUpload` token 与 DS 原生 `FILE` 入参混用**：前者走平台文件服务 HTTP，后者走 DS 资源中心且在 3.2.2 不可用；`globalParams` 里带文件仍是 `VARCHAR` 裸 token。
 
 ---

@@ -1,20 +1,20 @@
 ---
 name: dolphinscheduler-python-operator
-version: 1.6.0
-description: "Write, review, or fix Python operator scripts for DolphinScheduler 3.2.2 and fill in the operator's IN/OUT parameter table. Use when the user needs a runnable DolphinScheduler PYTHON task script, asks for a task-specific single custom operator (one script, hardcoded constants, minimal parameters), asks how to set operator parameters, why a global parameter is not replaced, why an OUT parameter has no value, how to pass SQL query results downstream, how to let users download produced files, why the script raises ModuleNotFoundError or cannot find a path, whether a parameter can reference another parameter name, how to read platform data views over the HTTP API and configure view parameters (@where / query params / where config), or how to fetch a file from object storage (MinIO S3 API, object-key encoding, anonymous read, HTML error bodies), or how to connect to a platform datasource by its id at runtime (detail API, AES-encrypted password, schema switching)."
-description_zh: 海豚调度（DolphinScheduler）Python 算子的脚本编写与【入参/出参】设置指导；也用于「定制算子」交付（单算子实现、能确定的固化在脚本内、只留最少参数），从平台「数据视图」HTTP 接口取数、配置视图参数（@where / 查询参数 / where 配置）并排查取数报错，以及从对象存储（MinIO）取文件（S3 端口、对象键编码、匿名读、错误体识别）。当需要生成、审查或修改一段要粘进海豚 Python 算子节点的脚本，或回答「参数怎么填」「类型下拉选什么」「value 要不要填」「出参为什么没值」「全局参数为什么没生效」「上游出参为什么是 null」「SQL 查询结果怎么传给下游」「产出文件怎么让人在查看结果里下载」「为什么报 ModuleNotFoundError / 路径找不到」「参数能不能引用另一个参数名（参数嵌套取值）」「数据视图怎么取数、viewId 从哪来、空值为什么报整数转型错」「MinIO 取数为什么下回来是 HTML」「只传数据源 id 怎么连库」「数据源密码是密文连不上」「schemaName 不对查不到表」这类问题时激活。
+version: 1.8.0
+description: "Write, review, or fix Python operator scripts for DolphinScheduler 3.2.2 and fill in the operator's IN/OUT parameter table. Use when the user needs a runnable DolphinScheduler PYTHON task script, asks for a task-specific single custom operator (one script, hardcoded constants, minimal parameters), asks how to set operator parameters, why a global parameter is not replaced, why an OUT parameter has no value, how to pass SQL query results downstream, how to let users download produced files, why the script raises ModuleNotFoundError or cannot find a path, whether a parameter can reference another parameter name, how to read platform data views over the HTTP API and configure view parameters (@where / query params / where config), or how to fetch a file from object storage (MinIO S3 API, object-key encoding, anonymous read, HTML error bodies), or how to connect to a platform datasource by its id at runtime (detail API, AES-encrypted password, schema switching). Also use when downloading platform-native uploaded files referenced by fileUpload parameters or workflow global parameter tokens (getToken, /fbs/Services/Download, gzip responses, error bodies)."
+description_zh: 海豚调度（DolphinScheduler）Python 算子的脚本编写与【入参/出参】设置指导；也用于「定制算子」交付（单算子实现、能确定的固化在脚本内、只留最少参数），从平台「数据视图」HTTP 接口取数、配置视图参数（@where / 查询参数 / where 配置）并排查取数报错，从平台原生文件上传控件 fileUpload 或流程全局启动参数的文件 token 取数（getToken、/fbs/Services/Download、gzip、错误体识别），以及从对象存储（MinIO）取文件（S3 端口、对象键编码、匿名读、错误体识别）。当需要生成、审查或修改一段要粘进海豚 Python 算子节点的脚本，或回答「参数怎么填」「类型下拉选什么」「value 要不要填」「出参为什么没值」「全局参数为什么没生效」「上游出参为什么是 null」「SQL 查询结果怎么传给下游」「产出文件怎么让人在查看结果里下载」「fileUpload 的文件 token 怎么下载」「全局启动参数传 zip 怎么取数」「为什么报 ModuleNotFoundError / 路径找不到」「参数能不能引用另一个参数名（参数嵌套取值）」「数据视图怎么取数、viewId 从哪来、空值为什么报整数转型错」「MinIO 取数为什么下回来是 HTML」「只传数据源 id 怎么连库」「数据源密码是密文连不上」「schemaName 不对查不到表」这类问题时激活。
 user-invocable: true
 ---
 
 # 海豚 Python 算子
 
-海豚调度（DolphinScheduler 3.2.2）Python 算子的实战规则：脚本怎么写、参数表怎么填、出参怎么传、数据视图与对象存储怎么取数。
+海豚调度（DolphinScheduler 3.2.2）Python 算子的实战规则：脚本怎么写、参数表怎么填、出参怎么传、平台原生文件上传、数据视图与对象存储怎么取数。
 
 **不要凭记忆作答。** 先判断任务类型，再用文件读取工具读对应的 reference 文件（路径相对本文件所在目录）。
 
 | 任务 | 读这个文件 |
 |---|---|
-| 写 / 审查算子脚本：符号写法、脚本模板、定制算子（单算子/固化常量/最少参数）、入参读取、全局参数与 `prepareParamsMap`、接上游出参、出参、SQL 算子、**平台数据源按 id 连库**、对象存储（MinIO）取数、导出文件、常用片段、路径与存储、踩坑清单 | `references/operator-script.md` |
+| 写 / 审查算子脚本：符号写法、脚本模板、定制算子（单算子/固化常量/最少参数）、入参读取、全局参数与 `prepareParamsMap`、接上游出参、出参、SQL 算子、**平台数据源按 id 连库**、**原生文件上传（`fileUpload` / 全局启动参数 token）取数**、对象存储（MinIO）取数、导出文件、常用片段、路径与存储、踩坑清单 | `references/operator-script.md` |
 | 填【入参/出参】表、类型下拉、value 留空、报错排查、最终交付物（仓库名 / 描述 / commit comment） | `references/params-and-delivery.md` |
 | 从平台「数据视图」取数：取数接口、`@where` / 查询参数 / where 配置三处参数、内网地址边界、取数排错 | `references/data-view.md` |
 | 集群侧环境事实（解释器、pip、目录、权限、超时、平台版本） | 先看 `references/environment.md`；没有就以 `references/environment.example.md` 的 17 个方面去问用户或实测，**不要编造** |
@@ -36,6 +36,7 @@ user-invocable: true
 | `system.*` | 脚本里 `${system.xxx}` **不会被替换**，别指望 |
 | 出参 | `print("${setValue(key=value)}")`，key 须先在界面声明为 OUT；名字逐字匹配 |
 | SQL 出参 | 出参名必须**等于查询结果的列名（或别名）** |
+| 原生文件上传取数 | `fileUpload` 控件或流程全局参数的 value 是**裸文件 token**（不是路径、不是内容）；`POST 平台/api/authserver/app/getToken` → `GET 平台/fbs/Services/Download?filetoken=...`，`Authorization` 原样放、无 `Bearer `，兼容 `Content-Encoding: gzip` |
 | 脚本字符 | **不要出现 `>` `<` `&`**（粘贴链路会转成 HTML 实体，见 operator-script.md） |
 | 失败 | `sys.exit(非0)` |
 | Spark | 需 `PYSPARK_PYTHON=/usr/bin/python3`，否则失败 |
@@ -61,6 +62,7 @@ user-invocable: true
 10. 环境事实（解释器、目录、权限、超时）没实测就标 `[推断]`/`[未决]`，不要编。
 11. 用全局参数就**别在节点上声明同名入参**（本地空值会把全局值盖成空）；参数值不对先看日志 `prepareParamsMap`，再猜别的。
 12. 定制算子就**一个算子做完**（文件导出除外）：能确定的写死进顶部常量，参数 0~3 个，不做通用化。
+13. 平台原生上传的参数值是**裸文件 token**，不是路径也不是内容：别用 `open()` 打开它，走 `getToken` → `/fbs/Services/Download` 下载；`fileUpload`、流程全局启动参数、DS `FILE`、旧「全局文件参数」四者别混。
 
 ## 交付前自检（本机有 Python 时）
 

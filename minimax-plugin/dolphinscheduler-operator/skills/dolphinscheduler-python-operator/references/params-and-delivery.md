@@ -19,6 +19,8 @@
 
 **边界：全局参数不是节点入参。** 统计年 / 月份 / `dry_run` 这类跨工作流共享的配置配在**项目级全局参数**里，节点【入参】留空 —— 不声明也生效；在节点上再声明同名参数只会把全局值盖成空（见 `references/operator-script.md` 的「全局参数 / 工作流参数」）。
 
+**边界：平台原生上传的文件是 token，不是路径。** 节点【入参】可把控件选成「文件上传 / `fileUpload`」并直接上传，脚本会拿到一个裸文件 token；也可以在工作流全局启动参数里放文件 token，节点入参值写 `${全局参数名}` 取它（参考日志里 `gdb = ${gdb}`）。不论哪条路，参数类型都填 `VARCHAR`，不是海豚的 `FILE`；脚本负责用 `getToken` 和 `/fbs/Services/Download` 下载（见 `references/operator-script.md` 的「从平台原生文件上传取数」）。
+
 **脚本已经处理掉的情况不要写进表里**（未配置会怎样、填错了会怎样、为什么不能那样填）。
 那些属于脚本注释。表里只回答"填什么"。
 
@@ -76,7 +78,12 @@
 | `NoSuchKey` | 对象键不对，逐字抄；中文、空格要 `quote(key, safe="/")` |
 | `AccessDenied` | 桶策略没开匿名读，或换了账号 |
 | 连不上 MinIO | worker 到 MinIO 的网络 / 端口不通，先在 worker 上探 9000 端口 |
-| 「全局文件参数」拿到一串字母文件名 | 它不是取数入口，只是改名后的文件名。文件走对象存储，参数只传对象键 |
+| 「全局文件参数」拿到一串字母文件名 | 旧路线只拿到改名后的文件名，没拿到内容；它不是 `fileUpload` 控件 / 流程全局参数的裸 token 路线。对象存储传对象键，平台已上传文件按「从平台原生文件上传取数」下载 |
+| `fileUpload` 入参拿到一串字母文件名，脚本按路径打开报找不到 | 它是裸文件 token，不是路径。用 `POST /api/authserver/app/getToken` 换访问 token，再 `GET /fbs/Services/Download?filetoken=...` 下载 |
+| `fileUpload` 参数没配 / 值仍像 `${...}` | 在节点参数的文件上传控件上传文件，或入参值引用全局参数；先看 `prepareParamsMap` 里最终 value |
+| getToken 报应用密钥错误，或下载报 `HTTP 401` / 403 | 文件服务应用的 `appKey` / `appSecret` 用错或不成对；`appCode` 不是 `appKey`。下载时 `Authorization` 原样放文件服务 token，不能加 `Bearer `；过期就重取 |
+| 下载 HTTP 200，但响应是「文件不存在 / 无权限」 | HTTP 成功不代表取到文件。先看 `Content-Type`，JSON / text 是错误体；核对裸 token 没被截断、没把原文件名或路径当 token |
+| 下载的 zip 被判「不是有效 zip」 | 若响应头 `Content-Encoding: gzip`，先 `gzip.GzipFile` 解压再验 `PK` 魔数；还要确认非空、HTTP 状态正确 |
 
 ### 提需求时的模板
 

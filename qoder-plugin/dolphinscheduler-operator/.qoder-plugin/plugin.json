@@ -1,9 +1,9 @@
 {
   "name": "dolphinscheduler-operator",
   "displayName": "海豚 Python 算子",
-  "version": "1.6.0",
-  "description": "Write, review and ship Python operator scripts for DolphinScheduler 3.2.2: task-specific custom operators (one script, hardcoded constants, minimal parameters), parameter tables, global-parameter lookup, outputs, SQL result passing, file delivery, reading data views through the platform HTTP API, fetching files from object storage (MinIO), and connecting to a platform datasource by its id (host/port/db/user/password fetched at runtime, AES-encrypted password decrypted in-script).",
-  "descriptionZh": "海豚调度（DolphinScheduler 3.2.2）Python 算子编写与【入参/出参】设置指导，含定制算子（单算子、固化常量、最少参数）、全局参数查表、平台「数据视图」HTTP 取数、对象存储（MinIO）取数，以及平台数据源按 id 连库（运行时拉连接信息、AES 解密密码、切 schema）。",
+  "version": "1.8.0",
+  "description": "Write, review and ship Python operator scripts for DolphinScheduler 3.2.2: task-specific custom operators (one script, hardcoded constants, minimal parameters), parameter tables, global-parameter lookup, outputs, SQL result passing, file delivery, reading data views through the platform HTTP API, fetching files from object storage (MinIO), downloading platform-native uploaded files referenced by fileUpload parameters or workflow global-parameter tokens (getToken, /fbs/Services/Download, gzip, error bodies), and connecting to a platform datasource by its id (host/port/db/user/password fetched at runtime, AES-encrypted password decrypted in-script).",
+  "descriptionZh": "海豚调度（DolphinScheduler 3.2.2）Python 算子编写与【入参/出参】设置指导，含定制算子（单算子、固化常量、最少参数）、全局参数查表、平台原生文件上传取数（fileUpload 控件 / 流程全局启动参数的裸文件 token，经 getToken 与 /fbs/Services/Download 下载）、平台「数据视图」HTTP 取数、对象存储（MinIO）取数，以及平台数据源按 id 连库（运行时拉连接信息、AES 解密密码、切 schema）。",
   "author": {
     "name": "kkomia"
   },
@@ -18,7 +18,9 @@
     "object-storage",
     "etl",
     "scheduler",
-    "海豚调度"
+    "海豚调度",
+    "file-upload",
+    "file-token"
   ],
   "category": "developer-tools",
   "tags": [

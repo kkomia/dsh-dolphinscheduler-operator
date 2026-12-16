@@ -2,7 +2,8 @@
 
 把海豚调度（DolphinScheduler 3.2.2）Python 算子的实战经验做成一个 **MiniMax Code 本地插件**：
 写脚本、填【入参/出参】、把 SQL 结果和产出文件交给下游、从平台「数据视图」与 MinIO 取数、
-只给数据源 id 就连库——都能直接问、直接出可粘贴的结果。
+把 `fileUpload` 控件 / 流程全局启动参数的裸文件 token 从平台文件服务下载、只给数据源 id 就连库——
+都能直接问、直接出可粘贴的结果。
 
 ## 装到 MiniMax Code
 
@@ -33,6 +34,7 @@ Copy-Item -Recurse -Force .\dolphinscheduler-operator $dst
 - 「产出文件怎么让用户在【查看结果】里下载？」
 - 「从平台数据视图取数怎么调？viewId 从哪来？」
 - 「只传数据源 id 怎么连库？密码是 AES 密文怎么处理？」
+- 「`fileUpload` 或流程全局启动参数传进来的只有一个文件名，怎么在算子里下载 zip/xlsx？」
 
 ## 里面有什么
 
@@ -42,7 +44,7 @@ icon.png / icon-dark.png                  # 默认 / 深色图标
 skills/dolphinscheduler-python-operator/
   SKILL.md                                # 入口：任务分流 + 速查 + 硬约束 + 交付清单
   references/
-    operator-script.md                    # 脚本侧：符号写法、模板、入参/出参、SQL 算子、导出文件、踩坑
+    operator-script.md                    # 脚本侧：符号写法、模板、入参/出参、SQL 算子、原生文件上传取数、导出文件、踩坑
     params-and-delivery.md                # 界面侧参数表、报错排查、仓库名/描述/commit、最终回复结构
     data-view.md                          # 平台数据视图取数接口、三处视图参数、内网地址边界
     environment.example.md                # 集群环境事实模板（17 个方面）

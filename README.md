@@ -14,7 +14,7 @@
 |---|---|
 | Agent 模式 `dolphinscheduler` | 显示名「海豚算子构建」。工具集对齐 **dsh 0.2.2-rc.1 内置 Standard 模式**（文件读写/搜索、shell、job、schedule、skill、goal、plan、compaction、subagent、workflow、web、todo、ask_user、present），persona 改为海豚算子专家，并要求动手写算子前先加载 skill。 |
 | 命令 `/custom-operator` | 显示名「定制算子」。输入 `/custom-operator <需求>` 直接开工：**一个算子做完**（文件导出除外）、能确定的固化在脚本顶部常量、参数只留 0~3 个、不做通用化。命令只在该模式下可见（agent 级注册），实现见 `lib/index.js`。 |
-| Skill `dolphinscheduler-python-operator` | 海豚调度（DolphinScheduler 3.2.2）Python 算子编写规范 + 入参/出参填写指导，含**全局参数与 `prepareParamsMap` 查表**（不声明也生效、声明同名空入参会盖空、空值三形态与容错读法）、参数嵌套取值（入参填上游出参名字）与注释不豁免替换等实战陷阱；**从平台「数据视图」HTTP 接口取数**（接口契约、翻页与 `rows` 清洗、视图参数三处配置、空值报错排查）与算子侧断言/默认时间窗口；**从对象存储（MinIO）取文件**（S3 端口辨析、对象键 `quote(key, safe="/")`、匿名读、错误体识别与可复制骨架）；自带交付前占位符渲染自检工具；末尾规定最终交付清单（脚本 / 参数表 / 推荐仓库名 / 仓库描述 / 提交注释，依赖数据视图时加视图注册清单）。由 `lib/index.js` 从包内 `assets/skills/` 直接注册，不依赖 `~/.dsh/skills`。 |
+| Skill `dolphinscheduler-python-operator` | 海豚调度（DolphinScheduler 3.2.2）Python 算子编写规范 + 入参/出参填写指导，含**全局参数与 `prepareParamsMap` 查表**（不声明也生效、声明同名空入参会盖空、空值三形态与容错读法）、参数嵌套取值（入参填上游出参名字）与注释不豁免替换等实战陷阱；**平台原生文件上传取数**（节点 `fileUpload` 上传或流程全局启动参数给裸文件 token，`getToken` → `/fbs/Services/Download`，`Authorization` 原样无 `Bearer `，兼容 gzip 与 JSON 错误体，附标准库骨架及与 DS `FILE` 的区别；参考流程 zip/xlsx 已跑通）；**从平台「数据视图」HTTP 接口取数**（接口契约、翻页与 `rows` 清洗、视图参数三处配置、空值报错排查）与算子侧断言/默认时间窗口；**从对象存储（MinIO）取文件**（S3 端口辨析、对象键 `quote(key, safe="/")`、匿名读、错误体识别与可复制骨架）；自带交付前占位符渲染自检工具；末尾规定最终交付清单（脚本 / 参数表 / 推荐仓库名 / 仓库描述 / 提交注释，依赖数据视图时加视图注册清单）。由 `lib/index.js` 从包内 `assets/skills/` 直接注册，不依赖 `~/.dsh/skills`。 |
 | 环境报告模板 | `assets/skills/dolphinscheduler-python-operator/REFERENCE.example.md`，说明如何为你自己的调度集群补一份 `REFERENCE.md`。 |
 
 ## 安装
@@ -58,6 +58,12 @@
   where 配置）、空值报错排查、算子侧默认时间窗口与列数/行数断言，以及
   **从对象存储（MinIO）取文件**：S3 API 与控制台端口辨析（`:9001` 会下回 HTML）、
   对象键 `quote(key, safe="/")`、匿名读、错误体识别与可复制的取数骨架。
+- **原生文件上传取数**：节点入参控件选「文件上传 / `fileUpload`」，或流程全局启动参数带裸文件
+  token（参考日志 `gdb=<token>.zip`、节点 `gdb=${gdb}`），`prepareParamsMap` 里拿到的是文件名
+  token 而非路径/内容；脚本 `POST /api/authserver/app/getToken` 再
+  `GET /fbs/Services/Download?filetoken=...`（`Authorization` 原样无 `Bearer `，兼容
+  `Content-Encoding: gzip`，HTTP 200 也可能是 JSON 错误体）。skill 给出参数怎么填、四类文件参数
+  的区别、下载校验要点、可直接复制的标准库骨架与排查表。
 - 最终交付：一次算子交付的回复固定包含 ① 算子脚本 ② 入参/出参表
   ③ 推荐仓库名（统一 `dolphinscheduler-` 前缀，如 `dolphinscheduler-llm-operator`）
   ④ 仓库描述 ⑤ 本次提交的 comment（conventional commit）；算子依赖平台数据视图时
@@ -165,6 +171,7 @@ assets/skills/dolphinscheduler-python-operator/REFERENCE.md
 | `0.2.2-rc.1` | `1.5.0` | 新增 `/custom-operator` 命令（agent 级，仅本模式可见）：单算子、能确定的固化、参数 0~3 个、不做通用化；skill 补「定制算子」一节与最小示例，交付清单可按定制模式精简；Qoder 版同步。 |
 | `0.2.2-rc.1` | `1.6.0` | skill 新增「从平台数据源取连接信息」：只传 `data_source_id`（32 位 hex）调 `GET /api/dataview/datasource/v1/detail` 拿 host/端口/库/账号/密码，**两个数据源端到端验证通过**（AES-128/ECB/PKCS7 解密后直连成功）；附 26 字段 DTO ×2 对照、端口实测 3438/3400 非 5432、**`schemaName` ≠ `current_schema()`**、`schemas` 语义不稳、`allSchemas` 判 schema、`appCode` 非 appKey 等要点；`REFERENCE.md` 增第十六章；踩坑与排查表各补三条。 |
 | `0.3.0-rc.1` | `1.7.0` | 升级内核后 bundle 被判 `incompatible-version`（旧 `engines.dsh: ^0.2.2-rc.1` 不接受 0.3.x），整个 preset 消失；把 `engines.dsh` 改为 `^0.3.0-rc.1`。preset 重新对齐标准版：`skill-filesystem` 补 `customSkillDirs`（内置 skill 目录）、`tool-subagent-control` 补 `interrupt: false`、新增 `tool-cordis` 与 `tool-document` 两行。`ctx.skills.register` / `ctx.commands.register` 契约未变，`lib/index.js` 与 skill 正文无需改动。 |
+| `0.3.0-rc.1` | `1.8.0` | 吸收三峡库区分类算子的原生文件上传取数实践：新增 `fileUpload` 控件 / 流程全局启动参数裸 token → `getToken` → `/fbs/Services/Download` 的下载章节、参数填写边界、安全标准库骨架与排查表；厘清它与 DS `FILE`、旧「全局文件参数」的区别。DSH、Qoder、MiniMax 三端同步，Qoder/MiniMax 版本对齐到 `1.8.0` 并重建 zip。 |
 
 升级内核后建议的验证顺序：`dsh --profile <临时 profile> --dump-config` 能组合出 preset →
 在 App 的模式列表里出现「海豚算子构建」→ 新建该模式会话能正常加载 skill。
